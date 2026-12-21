@@ -1,0 +1,34 @@
+stats: full
+
+nodes:
+  - name: source
+    kernel: RangeSourceKernel
+    output_ports: [raw]
+    options: { count: 10 }
+
+  - name: threshold
+    kernel: ThresholdKernel
+    input_ports: [raw]
+    output_ports: [tagged]
+    options:
+      threshold: 15
+      scale: 3
+
+  - name: router
+    type: route
+    input_ports: [tagged]
+    output_ports: [above, below]
+    mode: first
+    routes:
+      - to: above
+        when: { metadata: above_threshold, op: eq, value: true }
+      - to: below
+        default: true
+
+  - name: above_sink
+    kernel: SinkKernel
+    input_ports: [above]
+
+  - name: below_sink
+    kernel: SinkKernel
+    input_ports: [below]

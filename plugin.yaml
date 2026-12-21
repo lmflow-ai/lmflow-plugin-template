@@ -1,0 +1,25 @@
+schema_version: 1
+name: lmflow-plugin-template
+version: 0.1.0
+license: Apache-2.0
+abi:
+  core_abi_version: 6
+  plugin_abi_version: 3
+  min_lmflow_version: "0.5.0"
+library_target: lmflow_threshold_plugin
+kernels:
+  - name: ThresholdKernel
+    summary: Scales I64 packets and tags packet metadata for conditional routing.
+    inputs:
+      - { index: 0, type: I64, optional: false }
+    outputs:
+      - { index: 0, type: I64, optional: false }
+    options:
+      - { name: threshold, type: int, default: 10, description: "Threshold compared against scaled output value." }
+      - { name: scale, type: int, default: 1, description: "Non-zero integer multiplier applied to each input value." }
+    metadata_emitted:
+      - { key: above_threshold, type: bool, description: "true when (input * scale) >= threshold." }
+      - { key: delta, type: int, description: "(input * scale) - threshold." }
+    counters:
+      - items_processed
+      - items_above_threshold
