@@ -1,6 +1,6 @@
 # lmflow-plugin-template
 
-A 5-minute starter template for building, testing, and shipping out-of-tree C++17 kernel plugins against a prebuilt [LMFlow](https://github.com/laomou/lmflow) `v0.5.x+` native SDK (Core ABI v6 / Plugin ABI v3) — **without cloning or compiling the LMFlow monorepo**.
+A 5-minute starter template for building, testing, and shipping out-of-tree C++17 kernel plugins against a prebuilt [LMFlow](https://github.com/lmflow-ai/lmflow) `v0.5.x+` native SDK (Core ABI v6 / Plugin ABI v3) — **without cloning or compiling the LMFlow monorepo**.
 
 ## What is included
 
@@ -19,12 +19,12 @@ A 5-minute starter template for building, testing, and shipping out-of-tree C++1
 
 ### 1. Download a prebuilt LMFlow native SDK
 
-Download the `v0.5.x+` native SDK archive for your platform from [LMFlow Releases](https://github.com/laomou/lmflow/releases) (or use a local `cmake --install` prefix):
+Download the `v0.5.x+` native SDK archive for your platform from [LMFlow Releases](https://github.com/lmflow-ai/lmflow/releases) (or use a local `cmake --install` prefix):
 
 ```bash
 # Example for Linux x86_64 (use macos-arm64 on Apple Silicon)
 mkdir -p sdk
-curl -fL "https://github.com/laomou/lmflow/releases/latest/download/lmflow-v0.5.1-linux-x86_64.tar.gz" \
+curl -fL "https://github.com/lmflow-ai/lmflow/releases/latest/download/lmflow-v0.7.0-linux-x86_64.tar.gz" \
   | tar xz -C sdk --strip-components=1
 ```
 

@@ -13,7 +13,7 @@ on:
       lmflow_repo:
         description: "GitHub repository hosting LMFlow release archives"
         required: false
-        default: "laomou/lmflow"
+        default: "lmflow-ai/lmflow"
 
 jobs:
   build-and-test:
@@ -31,7 +31,7 @@ jobs:
       - name: Resolve LMFlow native SDK (prebuilt release archive or main fallback)
         env:
           GH_TOKEN: ${{ github.token }}
-          LMFLOW_REPO: ${{ inputs.lmflow_repo || 'laomou/lmflow' }}
+          LMFLOW_REPO: ${{ inputs.lmflow_repo || 'lmflow-ai/lmflow' }}
           LMFLOW_TAG: ${{ inputs.lmflow_tag || 'auto' }}
           SDK_SUFFIX: ${{ matrix.sdk_suffix }}
         run: |
