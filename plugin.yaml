@@ -2,6 +2,8 @@ schema_version: 1
 name: lmflow-plugin-template
 version: 0.1.0
 license: Apache-2.0
+repository: https://github.com/lmflow-ai/lmflow-plugin-template
+description: 5-minute out-of-tree C++17 kernel plugin starter template for LMFlow.
 abi:
   core_abi_version: 6
   plugin_abi_version: 3
