@@ -7,13 +7,20 @@ on:
   workflow_dispatch:
     inputs:
       lmflow_tag:
-        description: "LMFlow release tag to download the prebuilt native SDK from (e.g. v0.5.1; auto-detects or falls back to main)"
+        description: "LMFlow release tag to download the prebuilt native SDK from (e.g. v0.10.0; auto-detects or falls back to main)"
         required: false
         default: "auto"
       lmflow_repo:
         description: "GitHub repository hosting LMFlow release archives"
         required: false
         default: "lmflow-ai/lmflow"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-and-test:
@@ -24,36 +31,60 @@ jobs:
       matrix:
         include:
           - { name: linux-x86_64, os: ubuntu-24.04, sdk_suffix: linux-x86_64 }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm, sdk_suffix: linux-aarch64 }
     steps:
       - uses: actions/checkout@v4
 
-      - name: Resolve LMFlow native SDK (prebuilt release archive or main fallback)
+      - name: Resolve LMFlow SDK tag
+        id: lmflow-tag
         env:
           GH_TOKEN: ${{ github.token }}
           LMFLOW_REPO: ${{ inputs.lmflow_repo || 'lmflow-ai/lmflow' }}
           LMFLOW_TAG: ${{ inputs.lmflow_tag || 'auto' }}
+        run: |
+          set -euo pipefail
+          if [ "$LMFLOW_TAG" = "main" ]; then
+            TAG="main"
+          elif [ "$LMFLOW_TAG" = "auto" ]; then
+            TAG=$(gh release view --repo "$LMFLOW_REPO" --json tagName --jq .tagName 2>/dev/null || true)
+            if [ -z "$TAG" ]; then
+              TAG="main"
+            fi
+          else
+            TAG="$LMFLOW_TAG"
+          fi
+          echo "Resolved LMFlow SDK tag: ${TAG}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache prebuilt LMFlow SDK (${{ steps.lmflow-tag.outputs.tag }})
+        id: cache-lmflow-sdk
+        if: steps.lmflow-tag.outputs.tag != 'main'
+        uses: actions/cache@v4
+        with:
+          path: sdk
+          key: lmflow-sdk-${{ matrix.sdk_suffix }}-${{ steps.lmflow-tag.outputs.tag }}
+
+      - name: Resolve LMFlow native SDK (prebuilt release archive or main fallback)
+        if: steps.cache-lmflow-sdk.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LMFLOW_REPO: ${{ inputs.lmflow_repo || 'lmflow-ai/lmflow' }}
+          TAG: ${{ steps.lmflow-tag.outputs.tag }}
           SDK_SUFFIX: ${{ matrix.sdk_suffix }}
         run: |
           set -euo pipefail
           mkdir -p sdk-archive sdk
           USE_RELEASE=false
-          if [ "$LMFLOW_TAG" != "main" ]; then
-            if [ "$LMFLOW_TAG" = "auto" ]; then
-              TAG=$(gh release view --repo "$LMFLOW_REPO" --json tagName --jq .tagName 2>/dev/null || true)
-            else
-              TAG="$LMFLOW_TAG"
-            fi
-            if [ -n "$TAG" ]; then
-              ASSET="lmflow-${TAG}-${SDK_SUFFIX}.tar.gz"
-              if gh release download "$TAG" --repo "$LMFLOW_REPO" --pattern "$ASSET" --dir sdk-archive 2>/dev/null; then
-                tar xzf "sdk-archive/${ASSET}" -C sdk --strip-components=1
-                if grep -q "lmflow_add_plugin" sdk/lib/cmake/lmflow/lmflowConfig.cmake 2>/dev/null; then
-                  echo "Using prebuilt LMFlow SDK ${LMFLOW_REPO}@${TAG} (${ASSET})"
-                  USE_RELEASE=true
-                else
-                  echo "Release ${TAG} predates lmflow_add_plugin; falling back to building ${LMFLOW_REPO}@main"
-                  rm -rf sdk/*
-                fi
+          if [ "$TAG" != "main" ]; then
+            ASSET="lmflow-${TAG}-${SDK_SUFFIX}.tar.gz"
+            if gh release download "$TAG" --repo "$LMFLOW_REPO" --pattern "$ASSET" --dir sdk-archive 2>/dev/null; then
+              tar xzf "sdk-archive/${ASSET}" -C sdk --strip-components=1
+              if grep -q "lmflow_add_plugin" sdk/lib/cmake/lmflow/lmflowConfig.cmake 2>/dev/null; then
+                echo "Using prebuilt LMFlow SDK ${LMFLOW_REPO}@${TAG} (${ASSET})"
+                USE_RELEASE=true
+              else
+                echo "Release ${TAG} predates lmflow_add_plugin; falling back to building ${LMFLOW_REPO}@main"
+                rm -rf sdk/*
               fi
             fi
           fi
@@ -98,3 +129,129 @@ jobs:
             --diag-dot build/ci.diag.dot
           test -s build/ci.trace.json
           test -s build/ci.diag.dot
+
+  build-windows-x86_64:
+    name: windows-x86_64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Resolve LMFlow SDK tag
+        id: lmflow-tag
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LMFLOW_REPO: ${{ inputs.lmflow_repo || 'lmflow-ai/lmflow' }}
+          LMFLOW_TAG: ${{ inputs.lmflow_tag || 'auto' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:LMFLOW_TAG -eq 'main') {
+            $tag = 'main'
+          } elseif ($env:LMFLOW_TAG -eq 'auto') {
+            $PSNativeCommandUseErrorActionPreference = $false
+            $tag = (& gh release view --repo $env:LMFLOW_REPO --json tagName --jq .tagName 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($tag)) {
+              $tag = 'main'
+            }
+          } else {
+            $tag = $env:LMFLOW_TAG
+          }
+          Write-Host "Resolved LMFlow SDK tag: $tag"
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Cache prebuilt LMFlow Windows SDK (${{ steps.lmflow-tag.outputs.tag }})
+        id: cache-lmflow-sdk
+        if: steps.lmflow-tag.outputs.tag != 'main'
+        uses: actions/cache@v4
+        with:
+          path: sdk
+          key: lmflow-sdk-windows-x86_64-${{ steps.lmflow-tag.outputs.tag }}
+
+      - name: Resolve LMFlow Windows SDK (prebuilt release archive or main fallback)
+        if: steps.cache-lmflow-sdk.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LMFLOW_REPO: ${{ inputs.lmflow_repo || 'lmflow-ai/lmflow' }}
+          TAG: ${{ steps.lmflow-tag.outputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path sdk-archive, sdk | Out-Null
+          $useRelease = $false
+          if ($env:TAG -ne 'main') {
+            $asset = "lmflow-$env:TAG-windows-x86_64.zip"
+            $PSNativeCommandUseErrorActionPreference = $false
+            & gh release download $env:TAG --repo $env:LMFLOW_REPO --pattern $asset --dir sdk-archive 2>$null
+            if ($LASTEXITCODE -eq 0 -and (Test-Path "sdk-archive/$asset")) {
+              $PSNativeCommandUseErrorActionPreference = $true
+              Expand-Archive -Path "sdk-archive/$asset" -DestinationPath sdk-extract -Force
+              $top = Get-ChildItem sdk-extract -Directory | Select-Object -First 1
+              if ($top) {
+                Copy-Item -Path "$($top.FullName)\*" -Destination sdk -Recurse -Force
+              } else {
+                Copy-Item -Path "sdk-extract\*" -Destination sdk -Recurse -Force
+              }
+              Remove-Item -Recurse -Force sdk-archive, sdk-extract
+              $cfg = "sdk/lib/cmake/lmflow/lmflowConfig.cmake"
+              if ((Test-Path $cfg) -and (Select-String -Path $cfg -Pattern "lmflow_add_plugin" -Quiet)) {
+                Write-Host "Using prebuilt LMFlow SDK $env:LMFLOW_REPO@$env:TAG ($asset)"
+                $useRelease = $true
+              } else {
+                Write-Host "Release $env:TAG predates lmflow_add_plugin; falling back to building $env:LMFLOW_REPO@main"
+                Remove-Item -Recurse -Force sdk/*
+              }
+            }
+          }
+          if (-not $useRelease) {
+            $PSNativeCommandUseErrorActionPreference = $true
+            git clone --depth 1 "https://github.com/$env:LMFLOW_REPO.git" lmflow-src
+            cmake -S lmflow-src -B lmflow-build -A x64 `
+              -DLMFLOW_BUILD_CLI=ON `
+              -DLMFLOW_BUILD_SHARED_LIBS=ON `
+              -DLMFLOW_BUILD_FFMPEG_PLUGINS=OFF `
+              -DLMFLOW_BUILD_TESTS=OFF
+            cmake --build lmflow-build --config Release --parallel
+            cmake --install lmflow-build --config Release --prefix "$PWD\sdk"
+            Remove-Item -Recurse -Force lmflow-src, lmflow-build
+          }
+          $PSNativeCommandUseErrorActionPreference = $true
+          & sdk/bin/lmflow.exe --version
+
+      - name: Configure and build plugin against installed SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $pyExe = (Get-Command python).Source
+          cmake -S . -B build -A x64 `
+            -DCMAKE_PREFIX_PATH="$PWD\sdk" `
+            -DPython3_EXECUTABLE="$pyExe"
+          cmake --build build --config Release --parallel
+
+      - name: Run KernelRunner unit tests and CLI smoke tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          ctest --test-dir build -C Release --output-on-failure
+
+      - name: Verify LMFLOW_KERNEL_PATH contract probing and pipeline run
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:LMFLOW_KERNEL_PATH = "$PWD\build\Release"
+          & .\sdk\bin\lmflow.exe kernels --json --contracts | python -c "import json, sys; data = json.load(sys.stdin); k = {item['name']: item for item in data['kernels']}['ThresholdKernel']; c = k['contract']; assert c['status'] == 'declared', c; assert [p['type'] for p in c['inputs']] == ['I64'], c; assert [p['type'] for p in c['outputs']] == ['I64'], c; print('Verified ThresholdKernel contract:', c)"
+          & .\sdk\bin\lmflow.exe run examples/pipeline.yaml `
+            --trace build/ci.trace.json `
+            --diag-dot build/ci.diag.dot
+          if (-not (Test-Path build/ci.trace.json) -or (Get-Item build/ci.trace.json).Length -eq 0) { throw "Missing trace" }
+          if (-not (Test-Path build/ci.diag.dot) -or (Get-Item build/ci.diag.dot).Length -eq 0) { throw "Missing diag dot" }
